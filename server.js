@@ -4,7 +4,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 
-app.use(express.json({ limit: "20mb" }));
+app.use(express.json({ limit: "25mb" }));
 
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -18,26 +18,43 @@ app.get("/", (req, res) => {
   res.send("SADO AI Proxy işləyir");
 });
 
+function parseDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") return null;
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
+}
+
 app.post("/api/chat", async (req, res) => {
   try {
     if (!GEMINI_KEY) {
       return res.status(500).json({ reply: "Serverdə GEMINI_API_KEY təyin edilməyib." });
     }
 
-    const { messages = [] } = req.body || {};
-    const contents = messages.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: String(m.content || "") }]
-    }));
+    const { messages = [], imageDataUrl = "" } = req.body || {};
+    const contents = messages.map((m, idx) => {
+      const parts = [{ text: String(m.content || "") }];
+      const isLastUser = idx === messages.length - 1 && m.role !== "assistant";
+      if (isLastUser && imageDataUrl) {
+        const parsedImg = parseDataUrl(imageDataUrl);
+        if (parsedImg) {
+          parts.push({ inlineData: parsedImg });
+        }
+      }
+      return {
+        role: m.role === "assistant" ? "model" : "user",
+        parts
+      };
+    });
 
     const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: "Sən SADO AI-san. Azərbaycan dilində aydın, səmimi və dəqiq cavab ver." }]
+            parts: [{ text: "Sən SADO AI-san. Azərbaycan dilində aydın, səmimi, ağıllı və dəqiq cavab ver." }]
           },
           contents
         })
