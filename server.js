@@ -11,6 +11,8 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
 const CHANNEL_MEMORY = new Map();
 
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
 app.use(express.json({ limit: "25mb" }));
 
 app.use((req, res, next) => {
@@ -30,6 +32,26 @@ function parseDataUrl(dataUrl) {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) return null;
   return { mimeType: match[1], data: match[2] };
+}
+
+async function callGeminiWithFallback(bodyObj) {
+  let lastError = "Gemini API xətası";
+  for (const modelName of GEMINI_MODELS) {
+    const apiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj)
+      }
+    );
+    const data = await apiRes.json();
+    if (apiRes.ok) {
+      return { ok: true, data };
+    }
+    lastError = (data && data.error && data.error.message) || `HTTP ${apiRes.status}`;
+  }
+  return { ok: false, error: lastError };
 }
 
 // Veb-sayt üçün Gemini AI Proxy endpoint
@@ -54,29 +76,19 @@ app.post("/api/chat", async (req, res) => {
       };
     });
 
-    const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: "Sən SADO AI-san. Azərbaycan dilində aydın, səmimi, ağıllı və dəqiq cavab ver." }]
-          },
-          contents
-        })
-      }
-    );
+    const result = await callGeminiWithFallback({
+      systemInstruction: {
+        parts: [{ text: "Sən SADO AI-san. Azərbaycan dilində aydın, səmimi, ağıllı və dəqiq cavab ver." }]
+      },
+      contents
+    });
 
-    const data = await apiRes.json();
-    if (!apiRes.ok) {
-      return res.status(apiRes.status).json({
-        reply: (data && data.error && data.error.message) || "Gemini API xətası"
-      });
+    if (!result.ok) {
+      return res.status(500).json({ reply: result.error });
     }
 
-    const reply = data?.candidates?.[0]?.content?.parts
-      ? data.candidates[0].content.parts.map((p) => p.text || "").join("")
+    const reply = result.data?.candidates?.[0]?.content?.parts
+      ? result.data.candidates[0].content.parts.map((p) => p.text || "").join("")
       : "Cavab alınmadı.";
 
     return res.json({ reply });
@@ -142,35 +154,27 @@ const askGeminiForDiscord = async (channelId, userName, userPrompt) => {
       parts: [{ text: m.content }]
     }));
 
-    const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [
-              {
-                text: "Sən SADO AI-san. İstifadəçi hansı dildə yazsa (Azərbaycan, Türk, İngilis, Rus və s.), o dildə aydın, səmimi və ağıllı cavab ver."
-              }
-            ]
-          },
-          contents: geminiContents,
-          generationConfig: {
-            temperature: 0.75,
-            maxOutputTokens: 1600
+    const result = await callGeminiWithFallback({
+      systemInstruction: {
+        parts: [
+          {
+            text: "Sən SADO AI-san. İstifadəçi hansı dildə yazsa (Azərbaycan, Türk, İngilis, Rus və s.), o dildə aydın, səmimi və ağıllı cavab ver."
           }
-        })
+        ]
+      },
+      contents: geminiContents,
+      generationConfig: {
+        temperature: 0.75,
+        maxOutputTokens: 1600
       }
-    );
+    });
 
-    const data = await apiRes.json();
-    if (!apiRes.ok) {
-      return `❌ Gemini AI Xətası: ${(data && data.error && data.error.message) || apiRes.status}`;
+    if (!result.ok) {
+      return `❌ Gemini AI Xətası: ${result.error}`;
     }
 
     const replyText =
-      data?.candidates?.[0]?.content?.parts
+      result.data?.candidates?.[0]?.content?.parts
         ?.map((p) => p.text || "")
         .join("")
         .trim() || "Cavab alınmadı.";
