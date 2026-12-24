@@ -22,7 +22,7 @@ app.use((req, res, next) => {
 });
 
 app.get("/", (req, res) => {
-  res.send("SADO AI Proxy & Discord Bot işləyir!");
+  res.send("SADO AI Proxy & Discord Bot (Gemini) işləyir!");
 });
 
 function parseDataUrl(dataUrl) {
@@ -32,7 +32,7 @@ function parseDataUrl(dataUrl) {
   return { mimeType: match[1], data: match[2] };
 }
 
-// Veb-sayt üçün AI Proxy endpoint
+// Veb-sayt üçün Gemini AI Proxy endpoint
 app.post("/api/chat", async (req, res) => {
   try {
     if (!GEMINI_KEY) {
@@ -40,6 +40,7 @@ app.post("/api/chat", async (req, res) => {
     }
 
     const { messages = [], imageDataUrl = "" } = req.body || {};
+
     const contents = messages.map((m, idx) => {
       const parts = [{ text: String(m.content || "") }];
       const isLastUser = idx === messages.length - 1 && m.role !== "assistant";
@@ -54,7 +55,7 @@ app.post("/api/chat", async (req, res) => {
     });
 
     const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -74,10 +75,9 @@ app.post("/api/chat", async (req, res) => {
       });
     }
 
-    const reply =
-      data?.candidates?.[0]?.content?.parts
-        ? data.candidates[0].content.parts.map((p) => p.text || "").join("")
-        : "Cavab alınmadı.";
+    const reply = data?.candidates?.[0]?.content?.parts
+      ? data.candidates[0].content.parts.map((p) => p.text || "").join("")
+      : "Cavab alınmadı.";
 
     return res.json({ reply });
   } catch (err) {
@@ -128,41 +128,52 @@ const discordApi = (endpoint, method = "GET", body = null) => {
 };
 
 const askGeminiForDiscord = async (channelId, userName, userPrompt) => {
-  if (!GEMINI_KEY) return "⚠️ Serverdə `GEMINI_API_KEY` təyin edilməyib.";
+  if (!GEMINI_KEY) {
+    return "⚠️ Serverdə `GEMINI_API_KEY` təyin edilməyib! Render Environment bölməsinə əlavə et.";
+  }
 
   const history = CHANNEL_MEMORY.get(channelId) || [];
   history.push({ role: "user", content: `${userName}: ${userPrompt}` });
   if (history.length > 6) history.splice(0, history.length - 6);
 
   try {
-    const contents = history.map((m) => ({
+    const geminiContents = history.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }]
     }));
 
     const apiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: "Sən SADO AI-san. İstifadəçi hansı dildə yazsa (Azərbaycan, Türk, İngilis, Rus və s.), o dildə aydın, səmimi və ağıllı cavab ver." }]
+            parts: [
+              {
+                text: "Sən SADO AI-san. İstifadəçi hansı dildə yazsa (Azərbaycan, Türk, İngilis, Rus və s.), o dildə aydın, səmimi və ağıllı cavab ver."
+              }
+            ]
           },
-          contents
+          contents: geminiContents,
+          generationConfig: {
+            temperature: 0.75,
+            maxOutputTokens: 1600
+          }
         })
       }
     );
 
     const data = await apiRes.json();
     if (!apiRes.ok) {
-      return `❌ AI Xətası: ${(data && data.error && data.error.message) || apiRes.status}`;
+      return `❌ Gemini AI Xətası: ${(data && data.error && data.error.message) || apiRes.status}`;
     }
 
     const replyText =
       data?.candidates?.[0]?.content?.parts
-        ? data.candidates[0].content.parts.map((p) => p.text || "").join("").trim()
-        : "Cavab alınmadı.";
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim() || "Cavab alınmadı.";
 
     history.push({ role: "assistant", content: replyText });
     CHANNEL_MEMORY.set(channelId, history);
@@ -269,4 +280,12 @@ const connectDiscordGateway = () => {
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server və AI Bot ${PORT} portunda aktivdir!`);
   connectDiscordGateway();
+
+  // Render free tier yuxuya getməsin deyə hər 4 dəqiqədən bir özünə ping atır
+  const selfUrl = String(
+    process.env.RENDER_EXTERNAL_URL || "https://aibot-5ur8.onrender.com"
+  ).replace(/\/$/, "");
+  setInterval(() => {
+    https.get(selfUrl, (r) => r.resume()).on("error", () => {});
+  }, 4 * 60 * 1000);
 });
