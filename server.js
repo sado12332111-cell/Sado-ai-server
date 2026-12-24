@@ -13,6 +13,13 @@ const CHANNEL_MEMORY = new Map();
 
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 
+const SYSTEM_PROMPT = `
+Sen SADO AI'sın. Çok hızlı, zeki, bütün dilleri bilen ve her konuda yardımcı olan yapay zeka asistanısın.
+1. VARSAYILAN DİL: Ana dilin Türkçedir. Kullanıcı sadece "ai", "selam", "hey" gibi dili belirsiz kısa bir şey yazarsa Türkçe cevap ver.
+2. KESİN DİL KURALI: Kullanıcı mesajını hangi dilde yazdıysa (örneğin Azerbaycanca, İngilizce, Rusça, Almanca, Arapça vb.), cevabının TAMAMINI başından sonuna kadar SADECE O DİLDE yaz. Asla dilleri birbirine karıştırma. Başka biri başka dilde yazarsa onun mesajına da sadece onun yazdığı dilde cevap ver.
+3. Net, samimi, akıllı ve eksiksiz cevaplar ver.
+`.trim();
+
 app.use(express.json({ limit: "25mb" }));
 
 app.use((req, res, next) => {
@@ -78,7 +85,7 @@ app.post("/api/chat", async (req, res) => {
 
     const result = await callGeminiWithFallback({
       systemInstruction: {
-        parts: [{ text: "Sən SADO AI-san. Azərbaycan dilində aydın, səmimi, ağıllı və dəqiq cavab ver." }]
+        parts: [{ text: SYSTEM_PROMPT }]
       },
       contents
     });
@@ -89,11 +96,11 @@ app.post("/api/chat", async (req, res) => {
 
     const reply = result.data?.candidates?.[0]?.content?.parts
       ? result.data.candidates[0].content.parts.map((p) => p.text || "").join("")
-      : "Cavab alınmadı.";
+      : "Cevap alınamadı.";
 
     return res.json({ reply });
   } catch (err) {
-    return res.status(500).json({ reply: "Server xətası: " + (err.message || "naməlum") });
+    return res.status(500).json({ reply: "Sunucu hatası: " + (err.message || "bilinmiyor") });
   }
 });
 
@@ -156,11 +163,7 @@ const askGeminiForDiscord = async (channelId, userName, userPrompt) => {
 
     const result = await callGeminiWithFallback({
       systemInstruction: {
-        parts: [
-          {
-            text: "Sən SADO AI-san. İstifadəçi hansı dildə yazsa (Azərbaycan, Türk, İngilis, Rus və s.), o dildə aydın, səmimi və ağıllı cavab ver."
-          }
-        ]
+        parts: [{ text: SYSTEM_PROMPT }]
       },
       contents: geminiContents,
       generationConfig: {
@@ -170,20 +173,20 @@ const askGeminiForDiscord = async (channelId, userName, userPrompt) => {
     });
 
     if (!result.ok) {
-      return `❌ Gemini AI Xətası: ${result.error}`;
+      return `❌ Gemini AI Hatası: ${result.error}`;
     }
 
     const replyText =
       result.data?.candidates?.[0]?.content?.parts
         ?.map((p) => p.text || "")
         .join("")
-        .trim() || "Cavab alınmadı.";
+        .trim() || "Cevap alınamadı.";
 
     history.push({ role: "assistant", content: replyText });
     CHANNEL_MEMORY.set(channelId, history);
     return replyText.slice(0, 1950);
   } catch (err) {
-    return `❌ Server xətası: ${err.message}`;
+    return `❌ Sunucu hatası: ${err.message}`;
   }
 };
 
@@ -259,10 +262,10 @@ const connectDiscordGateway = () => {
         if (BOT_STATE.userId) {
           cleanPrompt = cleanPrompt.replace(new RegExp(`<@!?${BOT_STATE.userId}>`, "g"), "").trim();
         }
-        cleanPrompt = cleanPrompt.replace(/^ai(\s|$|,|:|!|\?)+/i, "").trim() || "Salam!";
+        cleanPrompt = cleanPrompt.replace(/^ai(\s|$|,|:|!|\?)+/i, "").trim() || "Selam!";
 
         discordApi(`/channels/${data.channel_id}/typing`, "POST").catch(() => {});
-        const authorName = data.author.global_name || data.author.username || "İstifadəçi";
+        const authorName = data.author.global_name || data.author.username || "Kullanıcı";
         const reply = await askGeminiForDiscord(data.channel_id, authorName, cleanPrompt);
 
         await discordApi(`/channels/${data.channel_id}/messages`, "POST", {
